@@ -29,6 +29,7 @@ CREATE TABLE solicitudes.disabonificaciones(
     Borrada TINYINT NOT NULL DEFAULT 0
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8 COMMENT='Se alamacenan las bonificaciónes para Docentes.';
 
+// como debe de quedar en un tiempo futuro cuando los registros se hayan pagado.
 CREATE TABLE solicitudes.disabonificaciones(
     IDBonificacion int(11) NOT NULL AUTO_INCREMENT PRIMARY KEY,
     Solicita varchar(15) NOT NULL DEFAULT '',
@@ -164,7 +165,9 @@ if(!function_exists('NotificacionSolicitud')){
                         CONCAT(ER.Nom,' ',ER.Apellido1,' ',ER.Apellido2) As NomRevision, ER.EmailI AS EmailIRevision,
                         CONCAT(EF.Nom,' ',EF.Apellido1,' ',EF.Apellido2) As NomFinaliza, EF.EmailI AS EmailIFinaliza,
                         CONCAT(ED.Nom,' ',ED.Apellido1) As NomDocente, ED.EmailI AS EmailIDocente,
-                        CONCAT(EC.Nom,' ',EC.Apellido1,' ',EC.Apellido2) As NomCordianador, EC.EmailI AS EmailCordinador 
+                        CONCAT(EC.Nom,' ',EC.Apellido1,' ',EC.Apellido2) As NomCordianador, EC.EmailI AS EmailCordinador,
+                        GROUP_CONCAT(DISTINCT DAY(SolDet.Fecha) ORDER BY DAY(SolDet.Fecha) SEPARATOR ', ') AS ListaDias,
+                        COUNT(*) As NumeroRegistros
                     FROM ".$PrefBD."solicitudes.disabonificaciones Sol
                     LEFT JOIN ".$PrefBD."recursos.emplea E ON Sol.Solicita=E.Nit_CCE
                     LEFT JOIN ".$PrefBD."recursos.emplea EA ON Sol.Autoriza=EA.Nit_CCE
@@ -173,7 +176,9 @@ if(!function_exists('NotificacionSolicitud')){
                     LEFT JOIN ".$PrefBD."recursos.emplea ED ON Sol.DocDocente=ED.Nit_CCE
                     LEFT JOIN ".$PrefBD."novasoft.sucursal S ON Sol.Sucursal=S.Sucursal
                     LEFT JOIN ".$PrefBD."recursos.emplea EC ON EC.Nit_CCE = '$cedulaCoordinador'
-                    WHERE Sol.IDBonificacion=".intval($mIDSolicitud);
+                    LEFT JOIN ".$PrefBD."solicitudes.disabonificacionesdetalle SolDet ON Sol.IDBonificacion=SolDet.IDBonificacion AND SolDet.Borrada=0
+                    WHERE Sol.IDBonificacion=".intval($mIDSolicitud)." AND Sol.Borrada=0
+                    GROUP BY Sol.IDBonificacion";
 
         $ResultSol = $mysqli->query($QueriSol) or die(mysqli_error($mysqli));
         if($RowSol = $ResultSol->fetch_assoc()){
@@ -203,18 +208,18 @@ if(!function_exists('NotificacionSolicitud')){
                         </tr>
                         <tr>
                             <td ' . $LabelEstilo . '>Docente Beneficiario</td>
-                            <td ' . $LabelEstilo . '>Fecha Actividad</td>
+                            <td ' . $LabelEstilo . '>Días Del Mes Registrados</td>
                         </tr>
                         <tr>
                             <td ' . $DataEstilo . '>' . $RowSol['NomDocente'] . ' - ' . $RowSol['DocDocente'] . '</td>
-                            <td ' . $DataEstilo . '>' . FormatearFecha($RowSol['Fecha']) . '</td>
+                            <td ' . $DataEstilo . '>' . $RowSol['ListaDias'] . '</td>
                         </tr>
                         <tr>
-                            <td ' . $LabelEstilo . '>Horario</td>
+                            <td ' . $LabelEstilo . '>Número de Registros</td>
                             <td ' . $LabelEstilo . '>Valor Total</td>
                         </tr>
                         <tr>
-                            <td ' . $DataEstilo . '>' . FormatearHora($RowSol['HoraIni']) . ' a ' . FormatearHora($RowSol['HoraFin']) . ' (' . $RowSol['TotalHoras'] . ' h)</td>
+                            <td ' . $DataEstilo . '>' . $RowSol['NumeroRegistros'] . '</td>
                             <td ' . $DataEstilo . ' style="color: #16a34a;">$' . number_format($RowSol['ValorTotal'], 0, ',', '.') . '</td>
                         </tr>
                     </table>
@@ -224,78 +229,98 @@ if(!function_exists('NotificacionSolicitud')){
             $Notificaciones = [];
 
             if($mTipo == 'DebeAutorizar'){
-                // 1. Notificación para el Coordinador
+                // Notificación para el Coordinador
                 $Notificaciones[] = [
                     'Destinos' => $RowSol['EmailCordinador'],
                     'Sujeto' => "Nueva Solicitud de Bonificación por Autorizar",
                     'Color' => "#2563eb",
                     'Estado' => "Nueva Solicitud por Autorizar",
                     'Nombre' => $RowSol['NomCordianador'],
-                    'Intro' => "Se le ha asignado como AUTORIZANTE de una SOLICITUD BONIFIACIÓN DISA, con los siguientes datos.",
+                    'Intro' => "Se le ha asignado como AUTORIZANTE de una SOLICITUD BONIFICACIÓN DISA, con los siguientes datos.",
                     'CasoExtra' => ''
                 ];
-                // 2. Notificación para el Solicitante
+                // Notificación para el Solicitante
                 $Notificaciones[] = [
                     'Destinos' => $RowSol['EmailISolicita'],
-                    'Sujeto' => "Confirmación de Creación de Solicitud",
-                    'Color' => "#1e3a8a",
+                    'Sujeto' => "Solicitud de Bonificación creada y en estado de Autorización",
+                    'Color' => "#16a34a",
                     'Estado' => "Solicitud en Trámite",
                     'Nombre' => $RowSol['NomSolicita'],
-                    'Intro' => "Su solicitud de bonificación ha sido creada correctamente y ha sido enviada a su coordinador para la respectiva autorización. Por favor, esté atento a su correo para el seguimiento del proceso.",
+                    'Intro' => "Su solicitud de bonificación ha sido creada exitosamente y se encuentra en estado de autorización. En breve, el coordinador de su sucursal revisará la información y tomará una decisión al respecto. Por favor, esté atento a su correo para el seguimiento del proceso.",
                     'CasoExtra' => ''
                 ];
-            } else {
-                // Lógica original para los demás estados
-                $colorH = "#1e3a8a"; $textoE = ""; $introE = ""; $casoE = ''; $cuentasE = "";
-
-                if($mTipo == 'Autorizada'){
-                    $colorH = "#16a34a";
-                    $textoE = "Solicitud Autorizada";
-                    $introE = "Le informamos que su solicitud de bonificación ha sido <b>Autorizada</b> exitosamente.";
-                    $cuentasE = $RowSol['EmailISolicita'] . ";asistentedisa@colegiosminutodedios.edu.co;asesorpedagogicodisa@colegiosminutodedios.edu.co;pbcubillos@colegiosminutodedios.edu.co";
-                    $casoE = '<div style="margin: 25px 0; padding: 15px; border-left: 4px solid #16a34a; background-color: #f0fdf4; border-radius: 4px;">
-                                <table width="100%" border="0" cellpadding="0" cellspacing="0">
-                                    <tr><td style="padding-bottom: 5px;"><span style="color: #166534; font-size: 12px; font-weight: bold; text-transform: uppercase;">Confirmación de Autorización</span></td></tr>
-                                    <tr><td style="color: #1f1f1f; font-size: 14px; line-height: 1.6;">
-                                        <b>Autorizado por:</b> <span style="color: #16a34a;"><b>' . $RowSol['NomAutoriza'] . '</b></span><br>
-                                        <b>Fecha:</b> ' . DarFechaHora($RowSol['FAutoriza']) . '<br>
-                                        <div style="margin-top: 8px; border-top: 1px dashed #bbf7d0;"><b>Observación:</b><br><i>' . ($RowSol['ObsAutoriza'] ?: 'Sin observaciones.') . '</i></div>
-                                    </td></tr>
-                                </table></div>';
-                } elseif($mTipo == 'Aprobada'){
-                    $colorH = "#16a34a";
-                    $textoE = "Solicitud Revisada y Aprobada";
-                    $introE = "Le informamos que su solicitud de bonificación ha sido <b>Aprobada</b> exitosamente.";
-                    $cuentasE = $RowSol['EmailISolicita'];
-                    $casoE = '<div style="margin: 25px 0; padding: 15px; border-left: 4px solid #16a34a; background-color: #f0fdf4; border-radius: 4px;">
+            } elseif($mTipo == 'Autorizada'){
+                // Notificación para el líder de investigación DISA
+                $Notificaciones[] = [
+                    'Destinos' => "asistentedisa@colegiosminutodedios.edu.co;asesorpedagogicodisa@colegiosminutodedios.edu.co;pbcubillos@colegiosminutodedios.edu.co",
+                    'Sujeto' => "Nueva Solicitud de Bonificación por Revisar y Aprobar",
+                    'Color' => "#16a34a",
+                    'Estado' => "Nueva Solicitud por revisión y aprobación",
+                    'Nombre' => "Líder de Investigación",
+                    'Intro' => "Se le ha asignado como revisor@ a una SOLICITUD BONIFICACIÓN DISA, con los siguientes datos.",
+                    'CasoExtra' => ''
+                ];
+                // Notificación para el Solicitante
+                $Notificaciones[] = [
+                    'Destinos' => $RowSol['EmailISolicita'],
+                    'Sujeto' => "Confirmación de Autorización de Solicitud",
+                    'Color' => "#16a34a",
+                    'Estado' => "Solicitud en Trámite",
+                    'Nombre' => $RowSol['NomSolicita'],
+                    'Intro' => "Su solicitud de bonificación ha sido autorizada por su coordinador y ha sido enviada al líder de investigación para la respectiva revisión y aprobación. Por favor, esté atento a su correo para el seguimiento del proceso.",
+                    'CasoExtra' => ''
+                ];
+            } elseif($mTipo == 'Aprobada'){
+                // Notificación para la asistente DISA
+                $Notificaciones[] = [
+                    'Destinos' => "asistentedisa@colegiosminutodedios.edu.co",
+                    'Sujeto' => "Nueva Solicitud de Bonificación por Finalizar",
+                    'Color' => "#16a34a",
+                    'Estado' => "Nueva Solicitud por finalizar",
+                    'Nombre' => "Asistente DISA",
+                    'Intro' => "Se le ha asignado como finalizadora a una SOLICITUD BONIFICACIÓN DISA, con los siguientes datos.",
+                    'CasoExtra' => ''
+                ];
+                // Notificación para el Solicitante
+                $casoExtra = '<div style="margin: 25px 0; padding: 15px; border-left: 4px solid #16a34a; background-color: #f0fdf4; border-radius: 4px;">
                                 <table width="100%" border="0" cellpadding="0" cellspacing="0">
                                     <tr><td style="padding-bottom: 5px;"><span style="color: #166534; font-size: 12px; font-weight: bold; text-transform: uppercase;">Confirmación de Aprobación (Líder)</span></td></tr>
                                     <tr><td style="color: #1f1f1f; font-size: 14px;"><b>Aprobado por:</b> ' . $RowSol['NomRevision'] . '<br><b>Observación:</b> ' . ($RowSol['ObsRevision'] ?: 'Sin observaciones.') . '</td></tr>
                                 </table></div>';
-                } elseif($mTipo == 'Finalizada'){
-                    $colorH = "#16a34a";
-                    $textoE = "Solicitud Finalizada";
-                    $introE = "Le informamos que su solicitud de bonificación ha sido <b>Finalizada</b> exitosamente.";
-                    $cuentasE = $RowSol['EmailISolicita'];
-                    $casoE = '<div style="margin: 25px 0; padding: 15px; border-left: 4px solid #16a34a; background-color: #f0fdf4; border-radius: 4px;">
+                $Notificaciones[] = [
+                    'Destinos' => $RowSol['EmailISolicita'],
+                    'Sujeto' => "Confirmación de Revisión de Solicitud por líder de investigación",
+                    'Color' => "#16a34a",
+                    'Estado' => "Solicitud Revisada y Aprobada",
+                    'Nombre' => $RowSol['NomSolicita'],
+                    'Intro' => "Le informamos que su solicitud de bonificación ha sido <b>Aprobada</b> exitosamente por el líder de investigación, y ha sido enviada a DISA para la respectiva finalización.",
+                    'CasoExtra' => $casoExtra
+                ];
+            } elseif($mTipo == 'Finalizada'){
+                // Notificación solo para el Solicitante
+                $casoExtra = '<div style="margin: 25px 0; padding: 15px; border-left: 4px solid #16a34a; background-color: #f0fdf4; border-radius: 4px;">
                                 <table width="100%" border="0" cellpadding="0" cellspacing="0">
                                     <tr><td><span style="color: #166534; font-size: 12px; font-weight: bold;">Finalizada por DISA</span><br><b>Por:</b> ' . $RowSol['NomFinaliza'] . '<br><b>Observación:</b> ' . ($RowSol['ObsRevision'] ?: 'Sin observaciones.') . ' </td></tr>
                                 </table></div>';
-                } elseif($mTipo == 'Rechazada'){
-                    $colorH = "#dc2626";
-                    $textoE = "Solicitud Rechazada";
-                    $introE = "Le informamos que su solicitud de bonificación ha sido <b>Rechazada</b>.";
-                    $cuentasE = $RowSol['EmailISolicita'];
-                }
-
                 $Notificaciones[] = [
-                    'Destinos' => $cuentasE,
-                    'Sujeto' => $textoE,
-                    'Color' => $colorH,
-                    'Estado' => $textoE,
+                    'Destinos' => $RowSol['EmailISolicita'],
+                    'Sujeto' => "Solicitud Finalizada",
+                    'Color' => "#16a34a",
+                    'Estado' => "Solicitud Finalizada",
                     'Nombre' => $RowSol['NomSolicita'],
-                    'Intro' => $introE,
-                    'CasoExtra' => $casoE
+                    'Intro' => "Le informamos que su solicitud de bonificación ha sido <b>Finalizada</b> exitosamente.",
+                    'CasoExtra' => $casoExtra
+                ];
+            } elseif($mTipo == 'Rechazada'){
+                // Notificación solo para el Solicitante
+                $Notificaciones[] = [
+                    'Destinos' => $RowSol['EmailISolicita'],
+                    'Sujeto' => "Solicitud Rechazada",
+                    'Color' => "#dc2626",
+                    'Estado' => "Solicitud Rechazada",
+                    'Nombre' => $RowSol['NomSolicita'],
+                    'Intro' => "Le informamos que su solicitud de bonificación ha sido <b>Rechazada</b>.",
+                    'CasoExtra' => ''
                 ];
             }
 
@@ -599,7 +624,7 @@ Grabar los datos de una Solicitud (Crear/Editar)
             $TotalHorasEvento = $_POST['TotalHoras'.$i];
             $TotalHorasFinal += intval($TotalHorasEvento);
         }
-        
+
         /*CREO EL REGISTRO DE LA SOLICITUD*/
         $QueriGrabar = "INSERT INTO ".$PrefBD."solicitudes.disabonificaciones( 
                 Solicita,
@@ -620,6 +645,18 @@ Grabar los datos de una Solicitud (Crear/Editar)
 	if($_POST['IDSolicitud']>0){
           
             $IDbonificacionPrincipal = $_POST['IDSolicitud'];
+
+            $TotalHorasFinal = 0;
+            for($i=1; $i<=$NumeroEventos; $i++){
+                $TotalHorasEvento = $_POST['TotalHoras'.$i];
+                $TotalHorasFinal += intval($TotalHorasEvento);
+            }
+
+            // actualizar el total de horas en la tabla principal cada vez que se grabe un detalle, 
+            // para mantener la información sincronizada
+            $updateHorasQuery = "UPDATE ".$PrefBD."solicitudes.disabonificaciones 
+            SET TotalHoras = '$TotalHorasFinal' WHERE IDBonificacion = '$IDbonificacionPrincipal'";
+            $mysqli->query($updateHorasQuery) or die(mysqli_error($mysqli));
 
             for($i=1; $i<=$NumeroEventos; $i++){
                 $FechaClaseEvento = $_POST['FechaClase'.$i];
@@ -669,21 +706,19 @@ Grabar los datos de una Solicitud (Crear/Editar)
             } 
 	}
 
-    echo  $Retorno.$_POST['IDSolicitud'];
-
 
     // Creo un registro de Evento.
-    // $QueriGrabar = "INSERT INTO ".$PrefBD."solicitudes.eventos(usuario,Modulo,Tipo,Observaciones,Fecha,IP)
-    //                     VALUES
-    //                     ('".$_SESSION['Usuario']."','DISA BONIFICACIONES','SOLICITUD MODIFICADA','IDSolicitud=".$_POST['IDSolicitud']."',SYSDATE(),'".$_SESSION['IPAcceso']."')";
-    // $ResultGrabar = $mysqli->query($QueriGrabar) or die(mysqli_error($mysqli));
+    $QueriGrabar = "INSERT INTO ".$PrefBD."solicitudes.eventos(usuario,Modulo,Tipo,Observaciones,Fecha,IP)
+                        VALUES
+                        ('".$_SESSION['Usuario']."','DISA BONIFICACIONES','CREAR/EDITAR SOLICITUD','IDSolicitud=".$_POST['IDSolicitud']."',SYSDATE(),'".$_SESSION['IPAcceso']."')";
+    $ResultGrabar = $mysqli->query($QueriGrabar) or die(mysqli_error($mysqli));
     
-    // if($EsNueva){
-    //     NotificacionSolicitud($mysqli,$_POST['IDSolicitud'],'DebeAutorizar', $Colegio[0]);
-    // }
+    if($EsNueva){
+        NotificacionSolicitud($mysqli,$_POST['IDSolicitud'],'DebeAutorizar', $Colegio[0]);
+    }
 
-    // mysqli_close($mysqli);
-    // echo  $Retorno.$_POST['numeroEventos'];
+    mysqli_close($mysqli);
+    echo  $Retorno.$_POST['IDSolicitud'];
 
     exit;
 
@@ -812,7 +847,7 @@ Consultar una Solicitud JorMostrarConsultarSolicitud Ver Detalles
                             <div class="infoValores__detalles">
                               <div class="infoBasicaCard__detalles">
                                 <p>Total Horas</p>
-                                <p class="totalHoras__detalles" id="TotalHorasText"><?php echo $RowSol['TotalHorasGlobal']; ?></p>
+                                <p class="totalHoras__detalles" id="TotalHorasText<?php echo $RowSol['IDBonificacion']; ?>"><?php echo $RowSol['TotalHorasGlobal']; ?></p>
                               </div>
                               <div class="infoBasicaCard__detalles">
                                 <p>Valor Hora</p>
@@ -840,7 +875,7 @@ Consultar una Solicitud JorMostrarConsultarSolicitud Ver Detalles
                                             <svg class="calendarIcon__detalles" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="#ffffff" viewBox="0 0 24 24" >
                                                 <path d="M19 4h-2V2h-2v2H9V2H7v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2M5 20V8h14V6v14z"></path>
                                             </svg>
-                                            <span>Actividad <?php echo $i; ?></span>
+                                            <span><?php echo $RowDet['FechaDetalle']; ?> | <?php echo $RowDet['TotalHorasDetalle']; ?> <?php echo $RowDet['TotalHorasDetalle'] == 1 ? 'Hora' : 'Horas'; ?></span>
                                         </div>
                                         <div class="textoEvento__detalles">
                                             <div>
@@ -1638,9 +1673,11 @@ $Formato = "
     $idBonificacion = intval($_POST['IDBonificacion']);
     
     // Preparar y ejecutar la consulta DELETE
-    $QueriSol = "DELETE FROM " . $PrefBD . "solicitudes.disabonificacionesdetalle
+    $QueriSol = "UPDATE " . $PrefBD . "solicitudes.disabonificacionesdetalle
+                SET Borrada = 1
                 WHERE IDBonificacionDetalle = " . $IDEvento . "
                 LIMIT 1";
+
 
     if ($ResultSol = $mysqli->query($QueriSol)) {
         if ($mysqli->affected_rows > 0) {
@@ -1669,6 +1706,12 @@ $Formato = "
     } else {
         echo json_encode(array('success' => false, 'message' => 'Error al eliminar: ' . mysqli_error($mysqli)));
     }
+
+    // INSETAR EL EVENTO DE ELIMINACION
+    $QueriGrabar = "INSERT INTO ".$PrefBD."solicitudes.eventos(usuario,Modulo,Tipo,Observaciones,Fecha,IP)
+        VALUES
+        ('".$_SESSION['Usuario']."','DISA BONIFICACIONES','ELIMINAR DETALLE','IDBonificacionDetalle=".$IDEvento."',SYSDATE(),'".$_SESSION['IPAcceso']."')";
+    $ResultGrabar = $mysqli->query($QueriGrabar) or die(mysqli_error($mysqli));
 
     mysqli_close($mysqli);
     exit;
@@ -3021,31 +3064,98 @@ function EscucharCamposFechas(inputFecha) {
     }
 }
 
-function EscucharCamposCrearEditar(modo, inputIni, inputFin, inputToHoras, idEvento) {
-   
+
+
+function EscucharCamposCrearEditar(modo, inputIni, inputFin, inputToHoras, idEvento, idTextoHoras) {
+    //no borrar ni por el carajo 
+    const cerrarModalAprobacion = document.getElementById('cerrarAprobacion');
+    cerrarModalAprobacion.addEventListener('click', function() {
+      let inputHoras = document.getElementById("InputTotalHoras").value = '';
+    });
+    //no borrar ni por el carajo 
+    const cerrarModalAprobacionUnder = document.getElementById('cerrarAprobacionUnder');
+    cerrarModalAprobacionUnder.addEventListener('click', function() {
+      let inputHoras = document.getElementById("InputTotalHoras").value = '';
+    });
+    //no borrar ni por el carajo 
+    const BotAceptarFirmaResponsable = document.getElementById('BotAceptarFirmaResponsable');
+    BotAceptarFirmaResponsable.addEventListener('click', function() {
+      let inputHoras = document.getElementById("InputTotalHoras").value = '';
+    });
+    
     const horaIni = $(`#${inputIni}`);
     const horaFin = $(`#${inputFin}`);
     const totalHoras = $(`#${inputToHoras}`);
 
     if(modo === 'admin'){
-        const valorDeLaHora = $("#ValorHora").val() || 0;
+      
+      let inputHoras = document.getElementById("InputTotalHoras");
+      const valorDeLaHora = $("#ValorHora").val() || 0;
+
+      if(inputHoras.value == ''){
         let valorDeLaHoraInt = parseInt(valorDeLaHora);
-        let horasCalculadas = $("#TotalHorasText").text();
+        let horasCalculadas = document.getElementById(idTextoHoras).textContent || 0;
         horasCalculadas = parseInt(horasCalculadas);
         $("#ValorTotal").val(valorDeLaHoraInt * horasCalculadas);
+        inputHoras.value = idTextoHoras;                                   
+      }else{
+        let valorDeLaHoraInt = parseInt(valorDeLaHora);
+        let horasCalculadas = document.getElementById(inputHoras.value).textContent || 0;
+        inputHorasInt = parseInt(horasCalculadas);
+        $("#ValorTotal").val(valorDeLaHoraInt * inputHorasInt);
+      }
 
 
-        return;
+
+
+      return;
+
     }else if(modo === 'general'){
         if(!horaIni.val() == '' && !horaFin.val() == '' ){
+
             horasCalculadas = CalularHoras(horaIni.val(), horaFin.val());
             $(`#${inputToHoras}`).val(horasCalculadas);
-            if(contadorEventos < 2){
-              objEventoHoras['Evento1'] = horasCalculadas;
+            if(inputIni === 'HoraInicio1'){
+                objEventoHoras['Evento1'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio2'){
+                objEventoHoras['Evento2'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio3'){
+                objEventoHoras['Evento3'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio4'){
+                objEventoHoras['Evento4'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio5'){
+                objEventoHoras['Evento5'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio6'){
+                objEventoHoras['Evento6'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio7'){
+                objEventoHoras['Evento7'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio8'){
+                objEventoHoras['Evento8'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio9'){
+                objEventoHoras['Evento9'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio10'){
+                objEventoHoras['Evento10'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio11'){
+                objEventoHoras['Evento11'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio12'){
+                objEventoHoras['Evento12'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio13'){
+                objEventoHoras['Evento13'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio14'){
+                objEventoHoras['Evento14'] = horasCalculadas;
+            }else if(inputIni === 'HoraInicio15'){
+                objEventoHoras['Evento15'] = horasCalculadas;
             }else{
               objEventoHoras['Evento' + idEvento] = horasCalculadas;
             }
-            console.log('objEventoHoras', objEventoHoras);
+            
+            // esta es la mas optima pero me da poblemas cuando las fechas se repiten, por eso hice el if else de arriba, pero si se arregla el problema de las fechas repetidas se puede volver a esta linea y eliminar el if else
+            // if(contadorEventos < 2){
+            //   objEventoHoras['Evento1'] = horasCalculadas;
+            // }else{
+            //   objEventoHoras['Evento' + idEvento] = horasCalculadas;
+            // }
+
             calcularTotalHoras();
             return;
         }
@@ -3093,14 +3203,30 @@ function calcularTotalHoras(){
 
 function EliminarEvento(idEvento){
    const evento = document.getElementById(idEvento);
-   if(evento){
-      evento.remove();
-      contadorEventos--;
-      document.getElementById('NumEventos').textContent = `${contadorEventos} Eventos`;
-   }
-   delete objEventoHoras[idEvento];
-   console.log('objEventoHoras eliminar', objEventoHoras);
-   calcularTotalHoras();
+    
+    Swal.fire({
+    title: "¿Estás seguro?",
+    text: "El detalle del evento será eliminado.",
+    icon: "warning",
+    showCancelButton: true,
+    confirmButtonColor: "#dc2626",
+    cancelButtonColor: "#64748b", 
+    confirmButtonText: "Sí, borrar detalle",
+    cancelButtonText: "Cancelar",
+    reverseButtons: true 
+  }).then((result) => {
+    if (result.isConfirmed) {
+                                          
+      if(evento){
+         evento.remove();
+         contadorEventos--;
+         document.getElementById('NumEventos').textContent = `${contadorEventos} Eventos`;
+      }
+      delete objEventoHoras[idEvento];
+      calcularTotalHoras();
+    }
+  });
+
 }
 
 
@@ -3159,6 +3285,7 @@ function MostrarDivEditarSolicitud(IDBonificacion='Nuevo'){
   $('#FrmEditarSolicitud')[0].reset();
   document.FrmEditarSolicitud.IDSolicitud.value = IDBonificacion;
 	if(IDBonificacion>0){
+
 		$.ajax({
 			type: "get",
 			url: 'disabonificacion.php',
@@ -3171,6 +3298,7 @@ function MostrarDivEditarSolicitud(IDBonificacion='Nuevo'){
 				}else{
 
           let NumeroEventos = data.Detalles.length;
+           objEventoHoras = {};
 
           $("#DocResponsable").val(data.Docente);
           $("#Colegio").val(data.Colegio);
@@ -3179,22 +3307,25 @@ function MostrarDivEditarSolicitud(IDBonificacion='Nuevo'){
             if(i > 1 && data.Detalles.length > 1){
               AgregarCuadroDeEventos();
             }
-            objEventoHoras['Evento' + i] = parseInt(data.Detalles[i-1].TotalHoras);
-            $('#idDetalle' + i).val(data.Detalles[i-1].IDBonificacionDetalle);
-            $("#FechaClase" + i).val(data.Detalles[i-1].Fecha);
-            $("#Modalidad" + i).val(data.Detalles[i-1].ModoTrabajo);
-            $("#DescripcionClase" + i).val(data.Detalles[i-1].Observacion);
-            $("#HoraInicio" + i).val(data.Detalles[i-1].HoraIni);
-            $("#HoraFinal" + i).val(data.Detalles[i-1].HoraFin);
-            $("#TotalHoras" + i).val(data.Detalles[i-1].TotalHoras)
-            $("#ValorTotal1").val(data.Detalles[0].valorTotal)
+                objEventoHoras['Evento' + i] = parseInt(data.Detalles[i-1].TotalHoras);
+                $('#idDetalle' + i).val(data.Detalles[i-1].IDBonificacionDetalle);
+                $("#FechaClase" + i).val(data.Detalles[i-1].Fecha);
+                $("#Modalidad" + i).val(data.Detalles[i-1].ModoTrabajo);
+                $("#DescripcionClase" + i).val(data.Detalles[i-1].Observacion);
+                $("#HoraInicio" + i).val(data.Detalles[i-1].HoraIni);
+                $("#HoraFinal" + i).val(data.Detalles[i-1].HoraFin);
+                $("#TotalHoras" + i).val(data.Detalles[i-1].TotalHoras)
+                $("#ValorTotal1").val(data.Detalles[0].valorTotal)
           }
 				}
-        calcularTotalHoras();
+          calcularTotalHoras();
+          const contenderBotonBorrar = document.querySelectorAll('.contenedor__iconos');
+          contenderBotonBorrar.forEach(element => {
+            element.classList.add('hidden');
+          });
 			},
 			error: function(data){
-        console.log(data);
-        Swal.fire({ title: "Error", text: "Se presentó un error al guardar  editar", icon: "error", confirmButtonColor: '#2563eb' });
+          Swal.fire({ title: "Error", text: "Se presentó un error al guardar  editar", icon: "error", confirmButtonColor: '#2563eb' });
 				return false;
 			}
 		});
@@ -3468,7 +3599,7 @@ function MostrarDivRevision(mIDSolicitud){
             document.FrmFirmaResponsable.IDRevision.value = mIDSolicitud;
             $('#FrmFirmaResponsable,#BotAceptarFirmaResponsable').show();
             $("#ModalFirmaResponsable").modal('show');
-            EscucharCamposCrearEditar('admin');
+            EscucharCamposCrearEditar('admin', '', '', '', '', `TotalHorasText${mIDSolicitud}`);
         }
     );
 }
@@ -3520,7 +3651,6 @@ function EnviarRevision() {
 
             } else {
 
-                console.log(html);
 				Swal.fire({
                     title: "Revision Exitosa!",
                     text: 'La aprobación se ha guardado',
@@ -3792,14 +3922,12 @@ function EnviarFilesSolicitud(idSolicitud){
                     cache: false,
                     data: {'IDSolicitud': idSolicitud, 'arrayFiles': JSON.stringify(arrayFiles)},
                     success: function(response){
-                        console.log(response);
                         let token = response.access_token;
                         let driveId = response.driveId;
                         let detallesArchivos = response.archivos;
                         uploadMultipleToOneDrive(files, token, driveId, detallesArchivos, idSolicitud);
                     },
                     error: function(response){
-                        console.log(response);
                         Swal.fire({ title: "Error", text:'Error al obtener el token de acceso en nombre del usuario específico', icon: "error", confirmButtonColor: '#2563eb' });
                     }
                 });
@@ -4052,7 +4180,6 @@ function EnviarEnviarProgramacion() {
             if (html) {
                 $("#BotsEnviarProgramacion").show();
                 Swal.fire({ title: "Error", text: "No se pudo enviar a nomina", icon: "error", confirmButtonColor: '#2563eb' });
-                console.log(html);
             } else {
                 Swal.fire({
                     title: "Estado actualizado!",
@@ -4110,7 +4237,6 @@ function EnviarReportes() {
 
                 const response = await fetch(url);
                 const raw_data = await response.json();
-                console.log(raw_data);
 
                 if (!raw_data || raw_data.length === 0) {
                     throw new Error("No se recibieron datos del servidor.");
@@ -4256,7 +4382,6 @@ function eliminarDetalleEvento(elemento, idBonificacion) {
           cache: false,
           data: data,
           success: function(response){
-            console.log(response);
 
             Swal.fire({
               title: "Eliminado!",
@@ -4271,7 +4396,6 @@ function eliminarDetalleEvento(elemento, idBonificacion) {
             
           },
           error: function(response){
-            console.log(response);
             Swal.fire({ title: "Error", text:'Error al borrar el detalle del evento', icon: "error", confirmButtonColor: '#2563eb' });
           }
         });
@@ -4360,16 +4484,6 @@ function eliminarDetalleEvento(elemento, idBonificacion) {
                         <span class="glyphicon glyphicon-list-alt"></span>
                     </button>
                 </span><?php
-            }?>
-            
-            <?php
-            if($PuedeAdministrar){?>
-                <!-- <span class="input-group-btn" title="Enviar correo a Nomina">
-                    <button class="btn btn-default boton-estyle-in" type="button" onClick="MostrarDivEnviarProgramacion();">
-                        <span class="glyphicon glyphicon-envelope"></span>
-                    </button>
-                </span> -->
-                <?php
             }?>
             <span class="input-group-btn" title="Regresar">
                 <a class="btn btn-default boton-estyle-in" type="button" href="../indexadmon.php">
@@ -4763,12 +4877,12 @@ Traer todas las Solicitudes
 </div>
 
 <!-- VENTANA MODAL REVISION Y APROBACION -->
-<div class="<?php echo "modal fade"; ?>" id="ModalFirmaResponsable" tabindex="-1" role="dialog" aria-labelledby="ModalFirmaResponsableTitle" aria-hidden="true">
+<div class="<?php echo "modal fade"; ?>" id="ModalFirmaResponsable" tabindex="-1" role="dialog" aria-labelledby="ModalFirmaResponsableTitle" aria-hidden="true" data-backdrop="static" data-keyboard="false">
     <div class="modal-dialog" style="width:90%;">
         <!-- Modal content-->
         <div class="modal-content">
             <div class="modal-header">
-                <button type="button" class="close" data-dismiss="modal">&times;</button>
+                <button type="button" id="cerrarAprobacion" class="close" data-dismiss="modal">&times;</button>
                 <h4 class="modal-title titleModal">Revisión y aprobación</h4>
             </div>
             <div class="modal-body row">
@@ -4777,10 +4891,11 @@ Traer todas las Solicitudes
                     <input name="TipoGrabar" type="hidden" id="TipoGrabar">
                     <input name="TipoModificar" type="hidden" id="TipoModificar">
                     <input name="IDRevision" type="hidden" id="IDRevision">
+                    <input name="InputTotalHoras" type="hidden" id="InputTotalHoras">
 
                     <div class="col-sm-2 form-group">
                         <label>Valor de la hora</label>
-                        <input type="number" name="ValorHora" id="ValorHora" class="form-control" min="0" value="18000" onChange="EscucharCamposCrearEditar('admin');">
+                        <input type="number" name="ValorHora" id="ValorHora" class="form-control" min="0" value="19000" onChange="EscucharCamposCrearEditar('admin', '', '', '', '', '');">
                     </div>
 
                     <div class="col-sm-2 form-group">
@@ -4796,7 +4911,7 @@ Traer todas las Solicitudes
                 </form>
             </div>
             <div class="modal-footer" id="DivBotsFirmaResponsable">
-                <button type="button" class="bottonBase bottonCancelacion" data-dismiss="modal">Cancelar</button>
+                <button type="button" class="bottonBase bottonCancelacion" id="cerrarAprobacionUnder" data-dismiss="modal">Cancelar</button>
                 <button type="button" class="bottonBase bottonConfirmacion" id="BotAceptarFirmaResponsable" onClick="EnviarRevision();">Aceptar</button>
             </div>
         </div>
